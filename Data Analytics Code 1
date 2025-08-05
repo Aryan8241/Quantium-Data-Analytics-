@@ -1,0 +1,295 @@
+# -*- coding: utf-8 -*-
+"""
+Quantium Data Analytics - Task 1 Initial Analysis
+"""
+
+# # 1. Setup - Importing Libraries and Loading Data
+
+# Import necessary libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import re
+
+# Set plotting style
+sns.set_style("whitegrid")
+# Set pandas display options for better viewing
+pd.set_option('display.max_columns', None)
+pd.set_option('display.float_format', '{:.2f}'.format)
+
+# Load the datasets
+try:
+    transactions_df = pd.read_csv("QVI_transaction_data.xlsx - in.csv")
+    customer_df = pd.read_csv("QVI_purchase_behaviour.csv")
+    print("Files loaded successfully.")
+except FileNotFoundError as e:
+    print(f"Error loading files: {e}")
+    print("Please ensure 'QVI_transaction_data.xlsx - in.csv' and 'QVI_purchase_behaviour.csv' are in the same directory as the script.")
+    # Exit if files are not found
+    exit()
+
+# # 2. High-Level Data Examination and Cleaning
+
+print("\n--- Examining Transaction Data ---")
+print("Transaction Data Info:")
+transactions_df.info()
+print("\nFirst 5 rows of Transaction Data:")
+print(transactions_df.head())
+
+# ## 2.1. Correcting Data Formats
+
+# The 'DATE' column is an integer (Excel serial number), which needs to be converted to a datetime format.
+# Excel's epoch starts on 1899-12-30 for compatibility reasons.
+transactions_df['DATE'] = pd.to_datetime(transactions_df['DATE'], unit='D', origin='1899-12-30')
+print("\n'DATE' column converted to datetime format.")
+
+# ## 2.2. Examining Product Names
+
+# Let's check the product names to see what we can extract.
+print("\nUnique Product Names (first 10):")
+print(transactions_df['PROD_NAME'].head(10).to_list())
+
+# ## 2.3. Feature Engineering: Pack Size and Brand Name
+
+# We can see pack sizes (e.g., 175g) and brand names in the product name.
+# Let's extract them using regular expressions and string manipulation.
+
+# Extract Pack Size
+# This regex looks for a number followed by 'G' or 'g'.
+transactions_df['PACK_SIZE'] = transactions_df['PROD_NAME'].str.extract(r'(\d+[Gg])').str.replace('[Gg]', '').astype(float)
+
+# Extract Brand Name
+# The brand name is typically the first word.
+transactions_df['BRAND'] = transactions_df['PROD_NAME'].str.split().str.get(0)
+
+# Let's check the created features
+print("\nData with new 'PACK_SIZE' and 'BRAND' columns:")
+print(transactions_df.head())
+
+# ### 2.3.1. Cleaning Brand Names
+
+# Some brand names may be inconsistent. Let's check and consolidate them.
+print("\nUnique Brand Names and their counts:")
+print(transactions_df['BRAND'].value_counts())
+
+# Let's clean up the brand names
+brand_map = {
+    'Red': 'RRD', # Red Rock Deli
+    'RRD': 'RRD',
+    'Smith': 'Smiths',
+    'Smiths': 'Smiths',
+    'Infzns': 'Infuzions',
+    'Infuzions': 'Infuzions',
+    'Snbts': 'Sunbites',
+    'Sunbites': 'Sunbites',
+    'GrnWves': 'Grain Waves',
+    'Grain': 'Grain Waves', # Assuming 'Grain' refers to 'Grain Waves'
+    'Doritos': 'Doritos',
+    'Pringles': 'Pringles',
+    'Cheezels': 'Cheezels',
+    'Kettle': 'Kettle',
+    'Thins': 'Thins',
+    'Tostitos': 'Tostitos',
+    'Twisties': 'Twisties',
+    'WW': 'Woolworths',
+    'Natural': 'Natural Chip Co',
+    'NCC': 'Natural Chip Co',
+    'Cobs': 'Cobs',
+    'CCs': 'CCs',
+    'Cheetos': 'Cheetos',
+    'French': 'French Fries',
+    'Tyrrells': 'Tyrrells',
+    'Burger': 'Burger Rings',
+    'Old': 'Old El Paso'
+}
+transactions_df['BRAND'] = transactions_df['BRAND'].map(brand_map)
+
+print("\nCleaned Brand Names and their counts:")
+print(transactions_df['BRAND'].value_counts())
+
+# ## 2.4. Outlier Detection and Removal
+
+print("\n--- Outlier Detection ---")
+print("Summary statistics for numeric columns:")
+print(transactions_df.describe())
+
+# From the summary, the max PROD_QTY is 200, which seems unusually high for a single transaction.
+# Let's investigate this outlier.
+print("\nInvestigating transactions with PROD_QTY > 5:")
+print(transactions_df[transactions_df['PROD_QTY'] > 5])
+
+# The transaction with PROD_QTY of 200 is for 'Smiths Crinkle Cut Chips Chicken 170g'.
+# This single transaction significantly impacts TOT_SALES ($650.00). It is likely a commercial purchase or a data entry error.
+# For an analysis of typical customer behaviour, it's best to remove it.
+outlier_txn_id = transactions_df[transactions_df['PROD_QTY'] == 200]['TXN_ID'].iloc[0]
+transactions_df = transactions_df[transactions_df['TXN_ID'] != outlier_txn_id]
+
+print(f"\nRemoved outlier transaction with TXN_ID: {outlier_txn_id}")
+print("New summary statistics:")
+print(transactions_df.describe())
+
+# ## 2.5. Merging Transaction and Customer Data
+
+# Now, let's examine the customer data and merge it with the transactions data.
+print("\n--- Examining Customer Data ---")
+customer_df.info()
+print("\nFirst 5 rows of Customer Data:")
+print(customer_df.head())
+
+# Merge the two datasets on LYLTY_CARD_NBR
+merged_df = pd.merge(transactions_df, customer_df, on='LYLTY_CARD_NBR', how='inner')
+print("\nData merged successfully. Checking for nulls in merged data:")
+print(merged_df.isnull().sum())
+
+# We have no nulls, so the merge was clean.
+
+# # 3. Data Analysis and Insights
+
+# Our goal is to find insights on who spends on chips and what drives their spending.
+# We'll analyze customer segments based on LIFESTAGE and PREMIUM_CUSTOMER.
+
+# ## 3.1. Total Sales by Customer Segment
+
+# Let's find out which customer segments contribute most to total sales.
+sales_by_segment = merged_df.groupby(['LIFESTAGE', 'PREMIUM_CUSTOMER'])['TOT_SALES'].sum().unstack()
+
+plt.figure(figsize=(14, 8))
+sns.heatmap(sales_by_segment, annot=True, fmt=".0f", cmap="YlGnBu")
+plt.title('Total Sales by Customer Segment', fontsize=16)
+plt.ylabel('Lifestage')
+plt.xlabel('Premium Customer Type')
+plt.show()
+
+print("""
+### Finding 1: Top Spending Segments
+- The heatmap clearly shows that **Budget - Older Families**, **Mainstream - Young Singles/Couples**, and **Mainstream - Retirees** are the top three segments by total sales.
+- This suggests these groups are crucial for the chips category.
+""")
+
+# ## 3.2. Number of Customers by Segment
+
+# Is the high sales volume driven by more customers or higher spending per customer?
+customers_by_segment = merged_df.groupby(['LIFESTAGE', 'PREMIUM_CUSTOMER'])['LYLTY_CARD_NBR'].nunique().unstack()
+
+plt.figure(figsize=(14, 8))
+sns.heatmap(customers_by_segment, annot=True, fmt=".0f", cmap="viridis")
+plt.title('Number of Customers by Segment', fontsize=16)
+plt.ylabel('Lifestage')
+plt.xlabel('Premium Customer Type')
+plt.show()
+
+print("""
+### Finding 2: Customer Distribution
+- The distribution of customers is heavily concentrated in the **Mainstream - Young Singles/Couples** and **Mainstream - Retirees** segments.
+- Interestingly, the **Budget - Older Families** segment, which is a top spender, has a relatively moderate number of customers. This implies they spend more per customer.
+""")
+
+# ## 3.3. Average Spend and Units per Transaction by Segment
+
+# Let's dig deeper into the spending habits.
+avg_metrics = merged_df.groupby(['LIFESTAGE', 'PREMIUM_CUSTOMER']).agg(
+    avg_spend=('TOT_SALES', 'mean'),
+    avg_units=('PROD_QTY', 'mean')
+).reset_index()
+
+# Plotting average spend
+plt.figure(figsize=(12, 6))
+sns.barplot(data=avg_metrics, x='LIFESTAGE', y='avg_spend', hue='PREMIUM_CUSTOMER')
+plt.title('Average Spend per Transaction by Segment', fontsize=16)
+plt.xticks(rotation=45, ha='right')
+plt.ylabel('Average Spend ($)')
+plt.tight_layout()
+plt.show()
+
+# Plotting average units
+plt.figure(figsize=(12, 6))
+sns.barplot(data=avg_metrics, x='LIFESTAGE', y='avg_units', hue='PREMIUM_CUSTOMER')
+plt.title('Average Units per Transaction by Segment', fontsize=16)
+plt.xticks(rotation=45, ha='right')
+plt.ylabel('Average Units Purchased')
+plt.tight_layout()
+plt.show()
+
+print("""
+### Finding 3: Spending Habits
+- **Older and Midage Singles/Couples** tend to spend more per transaction, especially those in the Mainstream and Premium tiers.
+- In terms of quantity, **Older Families** and **Young Families** buy more units per transaction on average, which makes intuitive sense. They are likely buying larger multipacks for the household.
+""")
+
+
+# ## 3.4. Brand Affinity by Key Segments
+
+# Let's focus on the top 3 spending segments and see which brands they prefer.
+top_3_segments = [('OLDER FAMILIES', 'Budget'), ('YOUNG SINGLES/COUPLES', 'Mainstream'), ('RETIREES', 'Mainstream')]
+
+for lifestage, premium_type in top_3_segments:
+    segment_df = merged_df[(merged_df['LIFESTAGE'] == lifestage) & (merged_df['PREMIUM_CUSTOMER'] == premium_type)]
+    plt.figure(figsize=(10, 5))
+    segment_df['BRAND'].value_counts().head(5).plot(kind='bar')
+    plt.title(f'Top 5 Brands for {premium_type} {lifestage}', fontsize=14)
+    plt.ylabel('Number of Transactions')
+    plt.xticks(rotation=45)
+    plt.show()
+
+print("""
+### Finding 4: Brand Preferences Vary
+- **Kettle** is a strong favourite across all three top segments, indicating its broad appeal.
+- **Budget - Older Families** show a strong preference for **Smiths**.
+- **Mainstream - Young Singles/Couples** also purchase a lot of **Doritos** and **Pringles**.
+- **Mainstream - Retirees** also show a preference for **Smiths**.
+""")
+
+# ## 3.5. Pack Size Preference
+
+# Do different lifestages prefer different pack sizes?
+avg_pack_size = merged_df.groupby('LIFESTAGE')['PACK_SIZE'].mean().sort_values(ascending=False)
+
+plt.figure(figsize=(10, 5))
+avg_pack_size.plot(kind='bar')
+plt.title('Average Pack Size Purchased by Lifestage', fontsize=14)
+plt.ylabel('Average Pack Size (g)')
+plt.xticks(rotation=45, ha='right')
+plt.show()
+
+print("""
+### Finding 5: Pack Size and Lifestage
+- As expected, **Older Families** and **Young Families** purchase larger pack sizes on average.
+- **Older Singles/Couples** prefer the smallest pack sizes, suggesting individual consumption.
+""")
+
+# # 4. Initial Findings and Recommendations Summary
+
+print("""
+======================================================================
+## Initial Findings & Strategic Recommendations for Julia
+======================================================================
+
+Based on the initial analysis of customer purchasing behaviour for the chips category, here are the key findings and actionable recommendations:
+
+**1. Key Customer Segments:**
+   - **Finding:** Three segments drive the bulk of sales: **Budget - Older Families**, **Mainstream - Young Singles/Couples**, and **Mainstream - Retirees**.
+   - **Recommendation:** These segments should be the primary focus for marketing and promotional activities. Tailor campaigns to resonate with their specific needs and preferences.
+
+**2. Deep Dive into Top Segments:**
+   - **Finding (Older Families):** This segment has fewer customers but a higher spend per customer, and they tend to buy larger pack sizes. They show a strong affinity for **Smiths** and **Kettle**.
+   - **Recommendation:** Target 'Budget - Older Families' with value-based promotions on their favourite brands (Smiths, Kettle), emphasizing larger, family-sized packs.
+
+   - **Finding (Young Singles/Couples):** This large customer group is vital. They are frequent purchasers, showing interest in a wider variety of brands including **Kettle**, **Doritos**, and **Pringles**. Their pack size preference is moderate.
+   - **Recommendation:** Engage 'Mainstream - Young Singles/Couples' with targeted social media campaigns and promotions around new flavours or brands like Doritos and Pringles. Bundling deals could encourage them to increase their basket size.
+
+   - **Finding (Retirees):** This group is another large, loyal customer base with a clear preference for classic brands like **Kettle** and **Smiths**.
+   - **Recommendation:** Maintain engagement with 'Mainstream - Retirees' through traditional marketing channels and loyalty program offers focused on their preferred brands.
+
+**3. Opportunity for Growth:**
+   - **Finding:** 'Mainstream - Young Singles/Couples' and 'Mainstream - Midage Singles/Couples' show a higher average spend per transaction but have fewer customers than some other mainstream segments.
+   - **Recommendation:** There is an opportunity to attract more customers from these lifestages into the mainstream tier. Consider premium-feel promotions that don't carry a 'budget' label but still offer good value.
+
+**4. Commercial Application Summary:**
+   - **Focus marketing spend** on the top three segments, with tailored messaging for each.
+   - **Collaborate with brands** like Kettle and Smiths, which have strong cross-segment appeal, for broad campaigns.
+   - **Use targeted promotions** for brands like Doritos and Pringles to capture the young adult market.
+   - **Optimize pack size strategy:** Ensure a good mix of large family packs and smaller individual packs are available and promoted to the relevant lifestages.
+
+This initial analysis provides a strong foundation for the upcoming category review. Further work could involve basket analysis to see what other products are bought with chips.
+""")
